@@ -1,7 +1,8 @@
 import * as semver from '@std/semver'
-import { assert } from '@std/assert'
+import { assert } from '@std/assert/assert'
 import * as toml from '@std/toml'
 import { z } from 'zod'
+import { HttpSaver } from '@li/http-saver'
 
 const DependencySchema = z.union([
 	z.string(),
@@ -33,7 +34,7 @@ const CargoTomlSchema = z.object({
  * - https://github.com/denoland/deno_core
  * - https://github.com/denoland/rusty_v8
  */
-async function getV8Version(denoVersion: string): Promise<string> {
+export async function getV8Version(denoVersion: string): Promise<string> {
 	// Get the Cargo.toml file for the specific Deno version
 	const cargoTomlUrl = `https://raw.githubusercontent.com/denoland/deno/v${denoVersion}/Cargo.toml`
 
@@ -260,6 +261,8 @@ async function getDenoVersionsSince(sinceVersion: string): Promise<string[]> {
 }
 
 if (import.meta.main) {
+	using _ = new HttpSaver().stubFetch()
+
 	const FILE_PATH = 'versions.json'
 	const SINCE_VERSION = Deno.args[0]
 	assert(SINCE_VERSION, 'Please provide a Deno version as the first argument.')
