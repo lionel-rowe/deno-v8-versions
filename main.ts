@@ -97,7 +97,8 @@ export async function getV8Version(denoVersion: string): Promise<string> {
 		const rustyV8Readme = await rustyV8ReadmeResponse.text()
 
 		// Extract the actual V8 version from the README
-		const actualV8VersionMatch = rustyV8Readme.match(/V8 Version:\s*([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)/)
+		// TODO: would be better to extract this info from structured data somehow
+		const actualV8VersionMatch = rustyV8Readme.match(/^\s*V8\s+Version:\s*(.+?)\s*\.?\s*$/im)
 		if (!actualV8VersionMatch) {
 			throw new Error(`Could not find actual V8 version in rusty_v8 README for version ${rustyV8Version}`)
 		}
