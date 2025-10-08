@@ -4,7 +4,8 @@ import * as toml from '@std/toml'
 import { z } from 'zod'
 import { HttpSaver } from '@li/http-saver'
 
-const DependencySchema = z.union([
+type Dependency = z.infer<typeof Dependency>
+const Dependency = z.union([
 	z.string(),
 	z.object({
 		version: z.string(),
@@ -18,12 +19,49 @@ const DependencySchema = z.union([
 	}).loose(),
 ])
 
-const CargoTomlSchema = z.object({
+type CargoToml = z.infer<typeof CargoToml>
+const CargoToml = z.object({
 	workspace: z.object({
-		dependencies: z.record(z.string(), DependencySchema).optional(),
+		dependencies: z.record(z.string(), Dependency).optional(),
 	}).optional(),
-	dependencies: z.record(z.string(), DependencySchema).optional(),
+	dependencies: z.record(z.string(), Dependency).optional(),
 }).loose()
+
+async function fetchAndParseCargoToml(url: string, dependencyName: string): Promise<string> {
+	const response = await fetch(url)
+	if (!response.ok) {
+		throw new Error(`Failed to fetch Cargo.toml from ${url}: ${response.status}`)
+	}
+	const version = parseCargoToml(await response.text(), dependencyName)
+	if (version == null) {
+		throw new Error(`Could not find ${dependencyName} version in Cargo.toml from ${url}`)
+	}
+	return version
+}
+
+/**
+ * Parse a Cargo.toml file and extract a specific dependency version
+ */
+function parseCargoToml(cargoTomlText: string, dependencyName: string): string | null {
+	const cargoTomlData = CargoToml.parse(toml.parse(cargoTomlText))
+
+	return getVersionFromDependency(cargoTomlData.workspace?.dependencies?.[dependencyName]) ??
+		getVersionFromDependency(cargoTomlData.dependencies?.[dependencyName]) ??
+		null
+}
+
+function getVersionFromDependency(dependency?: Dependency) {
+	if (typeof dependency === 'string') {
+		return dependency
+	} else if (
+		typeof dependency === 'object' &&
+		typeof dependency.version === 'string'
+	) {
+		return dependency.version
+	}
+
+	return null
+}
 
 /**
  * V8 versioning:
@@ -39,91 +77,13 @@ export async function getV8Version(denoVersion: string): Promise<string> {
 	const cargoTomlUrl = `https://raw.githubusercontent.com/denoland/deno/v${denoVersion}/Cargo.toml`
 
 	try {
-		const response = await fetch(cargoTomlUrl)
-		if (!response.ok) {
-			throw new Error(`Failed to fetch Cargo.toml for Deno ${denoVersion}: ${response.status}`)
-		}
-
-		const cargoTomlText = await response.text()
-		const cargoTomlData = CargoTomlSchema.parse(toml.parse(cargoTomlText))
-
-		// Find the deno_core version in the workspace dependencies
-		let denoCoreVersion: string | undefined
-
-		// Check workspace.dependencies first
-		const workspaceDenoCoreEntry = cargoTomlData.workspace?.dependencies?.deno_core
-		if (workspaceDenoCoreEntry) {
-			if (typeof workspaceDenoCoreEntry === 'string') {
-				denoCoreVersion = workspaceDenoCoreEntry
-			} else if (
-				typeof workspaceDenoCoreEntry === 'object' && typeof workspaceDenoCoreEntry.version === 'string'
-			) {
-				denoCoreVersion = workspaceDenoCoreEntry.version
-			}
-		}
-
-		// If not found in workspace, check regular dependencies
-		if (!denoCoreVersion) {
-			const regularDenoCoreEntry = cargoTomlData.dependencies?.deno_core
-			if (regularDenoCoreEntry) {
-				if (typeof regularDenoCoreEntry === 'string') {
-					denoCoreVersion = regularDenoCoreEntry
-				} else if (
-					typeof regularDenoCoreEntry === 'object' && typeof regularDenoCoreEntry.version === 'string'
-				) {
-					denoCoreVersion = regularDenoCoreEntry.version
-				}
-			}
-		}
-		if (!denoCoreVersion) {
-			throw new Error(`Could not find deno_core version in Cargo.toml for Deno ${denoVersion}`)
-		}
+		const denoCoreVersion = await fetchAndParseCargoToml(cargoTomlUrl, 'deno_core')
 
 		// Get the Cargo.toml from deno_core to find rusty_v8 version
 		const denoCoreCargoUrl = `https://raw.githubusercontent.com/denoland/deno_core/${denoCoreVersion}/Cargo.toml`
-		const denoCoreResponse = await fetch(denoCoreCargoUrl)
-		if (!denoCoreResponse.ok) {
-			throw new Error(
-				`Failed to fetch deno_core Cargo.toml for version ${denoCoreVersion}: ${denoCoreResponse.status}`,
-			)
-		}
-
-		const denoCoreCargoText = await denoCoreResponse.text()
-		const denoCoreCargoData = CargoTomlSchema.parse(toml.parse(denoCoreCargoText))
 
 		// Find the v8 version (this is actually the rusty_v8 version)
-		let rustyV8Version: string | undefined
-
-		// Check workspace.dependencies first
-		const workspaceV8Entry = denoCoreCargoData.workspace?.dependencies?.v8
-		if (workspaceV8Entry) {
-			if (typeof workspaceV8Entry === 'string') {
-				rustyV8Version = workspaceV8Entry
-			} else if (
-				typeof workspaceV8Entry === 'object' && 'version' in workspaceV8Entry &&
-				typeof workspaceV8Entry.version === 'string'
-			) {
-				rustyV8Version = workspaceV8Entry.version
-			}
-		}
-
-		// If not found in workspace, check regular dependencies
-		if (!rustyV8Version) {
-			const regularV8Entry = denoCoreCargoData.dependencies?.v8
-			if (regularV8Entry) {
-				if (typeof regularV8Entry === 'string') {
-					rustyV8Version = regularV8Entry
-				} else if (
-					typeof regularV8Entry === 'object' && 'version' in regularV8Entry &&
-					typeof regularV8Entry.version === 'string'
-				) {
-					rustyV8Version = regularV8Entry.version
-				}
-			}
-		}
-		if (!rustyV8Version) {
-			throw new Error(`Could not find v8 version in deno_core Cargo.toml for version ${denoCoreVersion}`)
-		}
+		const rustyV8Version = await fetchAndParseCargoToml(denoCoreCargoUrl, 'v8')
 
 		// Get the actual V8 version from rusty_v8 README
 		const rustyV8ReadmeUrl = `https://raw.githubusercontent.com/denoland/rusty_v8/v${rustyV8Version}/README.md`
@@ -185,7 +145,7 @@ async function getAllV8VersionsSince(denoVersion: string): Promise<
 	)
 
 	// 3. filter out failed versions and remove duplicates
-	const validVersions = v8Versions.filter((v): v is { deno: string; v8: string } => v !== null)
+	const validVersions = v8Versions.filter((v) => v !== null)
 
 	// Remove duplicate V8 versions, keeping the first occurrence (earliest Deno version)
 	const uniqueVersions: { deno: string; v8: string }[] = []
