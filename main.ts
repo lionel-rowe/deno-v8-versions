@@ -120,7 +120,7 @@ export async function getV8Version(denoVersion: string): Promise<string> {
  *
  * @param denoVersion inclusive
  */
-async function getAllV8VersionsSince(denoVersion: string): Promise<
+async function getAllV8VersionsSince(denoVersion: string, existing: Record<string, string>): Promise<
 	Record<
 		string, // deno version
 		string // v8 version
@@ -131,18 +131,20 @@ async function getAllV8VersionsSince(denoVersion: string): Promise<
 
 	// 2. get V8 version for each Deno version using github API
 	const v8Versions = await Promise.all(
-		versions.map(async (deno) => {
-			try {
-				const v8 = await getV8Version(deno)
-				return { deno: deno, v8: v8 }
-			} catch (error) {
-				console.warn(
-					`Skipping Deno ${deno} due to error:`,
-					error instanceof Error ? error.message : String(error),
-				)
-				return null
-			}
-		}),
+		versions
+			.filter((v) => !Object.hasOwn(existing, v))
+			.map(async (deno) => {
+				try {
+					const v8 = await getV8Version(deno)
+					return { deno: deno, v8: v8 }
+				} catch (error) {
+					console.warn(
+						`Skipping Deno ${deno} due to error:`,
+						error instanceof Error ? error.message : String(error),
+					)
+					return null
+				}
+			}),
 	)
 
 	// 3. filter out failed versions and remove duplicates
@@ -199,10 +201,6 @@ async function getDenoVersionsSince(sinceVersion: string): Promise<string[]> {
 				// Use semver to compare versions
 				if (semver.compare(semver.parse(version), semver.parse(sinceVersion)) >= 0) {
 					versions.push(version)
-				} else {
-					// Since releases are sorted by date (newest first), once we hit an older version, we can stop
-					hasMore = false
-					break
 				}
 			} catch (error) {
 				console.warn(
@@ -222,16 +220,13 @@ async function getDenoVersionsSince(sinceVersion: string): Promise<string[]> {
 }
 
 if (import.meta.main) {
-	using _ = new HttpSaver().stubFetch()
-
 	const FILE_PATH = 'versions.json'
+	const existing: Record<string, string> = await new Response((await Deno.open(FILE_PATH)).readable).json()
+
 	const SINCE_VERSION = Deno.args[0]
 	assert(SINCE_VERSION, 'Please provide a Deno version as the first argument.')
-	const versions = await getAllV8VersionsSince(SINCE_VERSION)
-	const all = sortKeys(Object.assign(
-		await new Response((await Deno.open(FILE_PATH)).readable).json(),
-		versions,
-	))
+	const versions = await getAllV8VersionsSince(SINCE_VERSION, existing)
+	const all = sortKeys(Object.assign(existing, versions))
 	await Deno.writeTextFile(FILE_PATH, JSON.stringify(all, null, '\t') + '\n')
 }
 

@@ -2,6 +2,7 @@
 	"lock": false,
 	"exports": {},
 	"tasks": {
+		"run": "deno run -RWN main.ts 2.0.0",
 		"test": "deno test -RWN"
 	},
 	"imports": {
